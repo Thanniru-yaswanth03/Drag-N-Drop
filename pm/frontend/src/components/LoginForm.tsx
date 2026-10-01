@@ -1,19 +1,29 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { registerApi } from "@/lib/api";
+import { registerApi, enableGuestMode } from "@/lib/api";
 
 type LoginFormProps = {
   onLogin: (username: string, password: string) => Promise<boolean> | boolean;
   onRegisterSuccess?: (username: string) => void;
+  onDemoLogin?: () => void;
 };
 
-export const LoginForm = ({ onLogin, onRegisterSuccess }: LoginFormProps) => {
+export const LoginForm = ({ onLogin, onRegisterSuccess, onDemoLogin }: LoginFormProps) => {
   const [isRegistering, setIsRegistering] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const handleDemoClick = () => {
+    enableGuestMode("Demo Explorer");
+    if (onDemoLogin) {
+      onDemoLogin();
+    } else {
+      onLogin("Demo Explorer", "");
+    }
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -118,9 +128,18 @@ export const LoginForm = ({ onLogin, onRegisterSuccess }: LoginFormProps) => {
             {error && (
               <div
                 role="alert"
-                className="rounded-2xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs font-semibold text-red-400"
+                className="rounded-2xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs font-semibold text-red-400 space-y-2"
               >
-                {error}
+                <p>{error}</p>
+                {error.includes("timed out") || error.includes("server") || error.includes("connect") ? (
+                  <button
+                    type="button"
+                    onClick={handleDemoClick}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 px-3 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/30 transition"
+                  >
+                    <span>⚡ Enter Demo Mode (Instant Offline Access)</span>
+                  </button>
+                ) : null}
               </div>
             )}
 
@@ -174,6 +193,17 @@ export const LoginForm = ({ onLogin, onRegisterSuccess }: LoginFormProps) => {
                 : "Sign In"}
             </button>
           </form>
+
+          {/* Instant Demo Mode Alternative */}
+          <div className="mt-5 border-t border-[var(--stroke)] pt-4 text-center">
+            <button
+              type="button"
+              onClick={handleDemoClick}
+              className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--accent-amber)] hover:underline opacity-90 transition hover:opacity-100"
+            >
+              <span>🚀 Explore Demo Mode (Instant Preview)</span>
+            </button>
+          </div>
         </div>
       </main>
     </div>

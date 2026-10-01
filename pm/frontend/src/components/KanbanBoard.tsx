@@ -15,7 +15,7 @@ import {
   rectIntersection,
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
-import { type BoardData, type Card, emptyBoardData, moveCard } from "@/lib/kanban";
+import { type BoardData, type Card, emptyBoardData, initialData, moveCard } from "@/lib/kanban";
 import { useUndoRedo } from "@/lib/useUndoRedo";
 import { KanbanColumn } from "@/components/KanbanColumn";
 import { KanbanCardPreview } from "@/components/KanbanCardPreview";
@@ -49,6 +49,8 @@ import {
   loginApi,
   logoutApi,
   checkAuthApi,
+  isGuestMode,
+  disableGuestMode,
   type Project,
 } from "@/lib/api";
 import {
@@ -206,12 +208,19 @@ export const KanbanBoard = () => {
     fetchBoard(activeProjectId)
       .then((data) => {
         if (!isMounted) return;
-        if (data && data.columns && Array.isArray(data.columns)) {
+        if (data && data.columns && Array.isArray(data.columns) && data.columns.length > 0) {
           resetBoard(data);
+        } else if (isGuestMode() || user === "Demo Explorer") {
+          resetBoard(initialData);
         }
       })
       .catch((err) => {
-        if (isMounted) console.error("Error fetching board from backend:", err);
+        if (isMounted) {
+          console.warn("Falling back to demo board data:", err);
+          if (isGuestMode() || user === "Demo Explorer") {
+            resetBoard(initialData);
+          }
+        }
       })
       .finally(() => {
         if (isMounted) setIsLoadingBoard(false);
@@ -382,6 +391,7 @@ export const KanbanBoard = () => {
   };
 
   const handleLogout = async () => {
+    disableGuestMode();
     await logoutApi();
     setProjects([]);
     setActiveProjectId(null);
@@ -570,11 +580,39 @@ export const KanbanBoard = () => {
   }, []);
 
   if (!isAuthLoaded) {
-    return null;
+    return (
+      <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4">
+        <SpatialBackground />
+        <div className="relative z-10 flex flex-col items-center gap-4 rounded-3xl glass-floating p-8 shadow-2xl backdrop-blur-3xl text-center max-w-sm border border-[var(--stroke)]">
+          <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--accent-amber)]/20 border border-[var(--accent-amber)]/40 shadow-lg">
+            <span className="h-6 w-6 rounded-full border-2 border-[var(--accent-amber)] border-t-transparent animate-spin" />
+          </div>
+          <div>
+            <h2 className="font-display text-lg font-bold text-[var(--navy-dark)]">
+              Spatial Command Center
+            </h2>
+            <p className="mt-1 text-xs text-[var(--gray-text)] font-mono">
+              Initializing workspace...
+            </p>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (!user) {
-    return <LoginForm onLogin={handleLogin} onRegisterSuccess={handleRegisterSuccess} />;
+    return (
+      <LoginForm
+        onLogin={handleLogin}
+        onRegisterSuccess={handleRegisterSuccess}
+        onDemoLogin={() => {
+          setUser("Demo Explorer");
+          setProjects([{ id: "proj-demo-1", name: "Main Project (Demo)" }]);
+          setActiveProjectId("proj-demo-1");
+          resetBoard(initialData);
+        }}
+      />
+    );
   }
 
   const activeCard = activeCardId ? cardsById[activeCardId] : null;
@@ -612,6 +650,25 @@ export const KanbanBoard = () => {
 
       {/* Main Command Center Chassis */}
       <main className="relative mx-auto flex min-h-screen max-w-[1680px] flex-col gap-5 sm:gap-6 px-3 sm:px-6 pb-12 sm:pb-16 pt-4 sm:pt-6 w-full max-w-full overflow-x-hidden z-10">
+        {/* Guest / Demo Mode Alert Banner */}
+        {(isGuestMode() || user === "Demo Explorer") && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-amber)]/40 bg-[var(--accent-amber)]/10 px-4 py-2.5 backdrop-blur-xl shadow-lg">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-2.5 w-2.5 rounded-full bg-[var(--accent-amber)] animate-pulse shadow-[0_0_8px_rgba(245,158,11,0.8)]" />
+              <span className="text-xs font-semibold text-[var(--navy-dark)]">
+                🚀 <strong>Demo Mode Active:</strong> You are exploring in local offline mode. Interactive drag-and-drop, card editing, and filters are fully functional!
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="text-xs font-bold text-[var(--accent-amber)] hover:underline font-mono"
+            >
+              Sign In to Cloud →
+            </button>
+          </div>
+        )}
+
         {/* Layer 1: Spatial Command Header */}
         <header className="flex flex-col gap-4 rounded-3xl glass-panel p-4 sm:p-6 shadow-[var(--shadow)] backdrop-blur-2xl w-full max-w-full overflow-hidden">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 w-full max-w-full">
