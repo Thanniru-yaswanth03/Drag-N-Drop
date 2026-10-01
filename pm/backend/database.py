@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import urllib.parse
 import uuid
@@ -48,7 +49,7 @@ def get_pg_pool(database_url: str) -> Any:
             conninfo=url,
             min_size=1,
             max_size=10,
-            timeout=30.0,
+            timeout=10.0,
             open=True,
             kwargs={"row_factory": dict_row, "autocommit": False},
         )
@@ -71,6 +72,35 @@ def mask_database_url(url: str) -> str:
         return "masked-database-url"
 
 
+_PG_HOST_VALIDATED: Dict[str, bool] = {}
+
+
+def is_pg_host_resolvable(database_url: str) -> bool:
+    """Validate that the PostgreSQL target hostname is resolvable before attempting connection."""
+    if database_url in _PG_HOST_VALIDATED:
+        return _PG_HOST_VALIDATED[database_url]
+    try:
+        parsed = urllib.parse.urlparse(database_url)
+        hostname = parsed.hostname
+        if not hostname:
+            _PG_HOST_VALIDATED[database_url] = False
+            return False
+        if hostname in ("localhost", "127.0.0.1", "::1"):
+            _PG_HOST_VALIDATED[database_url] = True
+            return True
+        socket.gethostbyname(hostname)
+        _PG_HOST_VALIDATED[database_url] = True
+        return True
+    except Exception as e:
+        logger.warning(
+            "PostgreSQL target host '%s' could not be resolved (%s). Gracefully falling back to SQLite.",
+            getattr(parsed, "hostname", "unknown"),
+            e,
+        )
+        _PG_HOST_VALIDATED[database_url] = False
+        return False
+
+
 def is_postgres_target(db_target: Optional[Union[str, Path]] = None) -> bool:
     """Determine whether the specified or configured database target is PostgreSQL."""
     if db_target is not None:
@@ -78,7 +108,7 @@ def is_postgres_target(db_target: Optional[Union[str, Path]] = None) -> bool:
         if target_str.startswith("postgresql://") or target_str.startswith("postgres://"):
             return True
         return False
-    
+
     url = config.get_database_url()
     return url.startswith("postgresql://") or url.startswith("postgres://")
 
@@ -239,19 +269,27 @@ def get_db_connection(db_target: Optional[Union[str, Path]] = None) -> DBConnect
             url = "postgresql://" + url[len("postgres://"):]
 
         if not HAS_PSYCOPG:
-            raise RuntimeError(
-                "psycopg is required to connect to PostgreSQL. Run: pip install psycopg[binary] psycopg-pool"
+            logger.warning("psycopg is not installed. Falling back to SQLite.")
+        elif not is_pg_host_resolvable(url):
+            logger.warning(
+                "PostgreSQL host in DATABASE_URL cannot be resolved (expired/deleted). Falling back to SQLite."
             )
-
-        try:
-            # Use connection pool for high concurrency and reuse
-            pool = get_pg_pool(url)
-            raw_conn = pool.getconn()
-            return DBConnection(raw_conn, is_postgres=True, pool_conn=True, pool=pool)
-        except Exception as e:
-            logger.warning("Connection pool failed (%s), falling back to direct psycopg.connect", e)
-            raw_conn = psycopg.connect(url, row_factory=dict_row, autocommit=False)
-            return DBConnection(raw_conn, is_postgres=True, pool_conn=False)
+        else:
+            try:
+                # Use connection pool for high concurrency and reuse
+                pool = get_pg_pool(url)
+                raw_conn = pool.getconn()
+                return DBConnection(raw_conn, is_postgres=True, pool_conn=True, pool=pool)
+            except Exception as e:
+                logger.warning("Connection pool failed (%s), falling back to direct psycopg.connect", e)
+            try:
+                raw_conn = psycopg.connect(url, row_factory=dict_row, autocommit=False)
+                return DBConnection(raw_conn, is_postgres=True, pool_conn=False)
+            except Exception as direct_err:
+                logger.error(
+                    "PostgreSQL connection failed (%s). Gracefully falling back to SQLite persistence engine.",
+                    direct_err,
+                )
 
     # SQLite connection
     target_path = get_database_path(db_target)
