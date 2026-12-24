@@ -261,18 +261,32 @@ input, select, textarea {
   animation: float-subtle 4s ease-in-out infinite;
 }
 
-/* Mobile Column Layout */
+/* Mobile Swipeable Column Layout */
 .mobile-snap-scroll {
   display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
+  flex-direction: row;
+  gap: 0.75rem;
   width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
 }
 
 .mobile-snap-column {
-  width: 100%;
+  flex: 0 0 88%;
+  width: 88%;
   max-width: 100%;
-  flex-shrink: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: normal;
+}
+
+@media (min-width: 640px) and (max-width: 1023px) {
+  .mobile-snap-column {
+    flex: 0 0 47%;
+    width: 47%;
+  }
 }
 
 @media (min-width: 1024px) {
@@ -280,12 +294,15 @@ input, select, textarea {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 1.25rem;
+    overflow-x: visible;
+    scroll-snap-type: none;
   }
 
   .mobile-snap-column {
+    flex: initial;
     width: auto;
     max-width: none;
-    flex-shrink: 1;
+    scroll-snap-align: none;
   }
 }
 
@@ -303,4 +320,27 @@ input, select, textarea {
   .spatial-card-tilt {
     transform: none !important;
   }
+}
+
+@media (max-width: 1023px) {
+  .board-header, .board-header > div:first-child {
+    gap: 0.75rem;
+    overflow: visible;
+  }
+  .board-header { padding: 0.75rem; position: relative; z-index: 2; }
+  .board-header button, .board-header select, .mobile-snap-column button, .mobile-snap-column select {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .board-header input, .board-header select, .mobile-snap-column input,
+  .mobile-snap-column textarea, .mobile-snap-column select { font-size: 16px; max-width: 100%; }
+  #board-filters input::placeholder { text-overflow: ellipsis; }
+  .mobile-snap-column { overflow-wrap: anywhere; }
+  .mobile-snap-scroll { padding-bottom: calc(4.75rem + env(safe-area-inset-bottom)); }
+  .ai-widget-shell {
+    right: 0.75rem;
+    bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  }
+  button[aria-label="Open AI Assistant"] { padding: 4px; min-height: 48px; min-width: 48px; }
+  button[aria-label="Open AI Assistant"] > :not(:first-child) { display: none; }
 }

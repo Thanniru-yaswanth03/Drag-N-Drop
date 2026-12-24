@@ -1,9 +1,12 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Any
+import logging
 import os
 import secrets
 import time
+
+logger = logging.getLogger("drag_n_drop.api")
 
 from fastapi import FastAPI, HTTPException, status, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -30,7 +33,7 @@ app = FastAPI(title="Drag N Drop API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
-    allow_credentials=True,
+    allow_credentials=("*" not in config.CORS_ORIGINS),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -95,6 +98,13 @@ def get_optional_authenticated_user(request: Request) -> Optional[str]:
 async def global_exception_handler(request: Request, exc: Exception):
     if isinstance(exc, HTTPException):
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    if isinstance(exc, RuntimeError) and "database" in str(exc).lower():
+        logger.error("Database unavailable on %s %s: %s", request.method, request.url.path, exc)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": "Database is temporarily unavailable. Please retry shortly."},
+        )
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
     return JSONResponse(
         status_code=500,
         content={"detail": "An internal server error occurred."},
@@ -203,21 +213,43 @@ class AIChatRequest(BaseModel):
     project_id: Optional[str] = Field(None, max_length=100)
 
 
+def _public_db_health() -> Dict[str, Any]:
+    """Return non-sensitive database health summary safe for unauthenticated callers."""
+    diag = database.get_database_diagnostics()
+    return {
+        "engine": diag.get("engine"),
+        "activeEngine": diag.get("activeEngine"),
+        "reachable": bool(diag.get("reachable")),
+        "fallbackActive": bool(diag.get("fallbackActive")),
+    }
+
+
 @app.get("/api/health")
 def health_check():
+    db_health = _public_db_health()
     return {
-        "status": "ok",
+        "status": "ok" if db_health["reachable"] and not db_health["fallbackActive"] else "degraded",
         "environment": config.ENVIRONMENT,
-        "database": database.get_database_diagnostics(),
+        "database": db_health,
     }
 
 
 @app.get("/api/health/db")
 @app.get("/api/diagnostics/db")
-def database_diagnostics():
+def database_diagnostics(request: Request):
+    user = get_optional_authenticated_user(request)
+    if not user:
+        db_health = _public_db_health()
+        return {
+            "status": "ok" if db_health["reachable"] and not db_health["fallbackActive"] else "degraded",
+            **db_health,
+        }
+    diag = database.get_database_diagnostics()
+    # Never leak raw exception details on API responses
+    diag["connectionError"] = "unavailable" if diag.get("connectionError") else None
     return {
-        "status": "ok",
-        **database.get_database_diagnostics(),
+        "status": "ok" if diag.get("reachable") and not diag.get("fallbackActive") else "degraded",
+        **diag,
     }
 
 
@@ -441,7 +473,8 @@ async def update_board(payload: BoardSaveRequest, request: Request, project_id: 
 
 # AI Endpoints
 @app.post("/api/ai/test")
-async def ai_test_endpoint():
+async def ai_test_endpoint(request: Request):
+    get_authenticated_user(request)
     return await ai.test_ai_connection()
 
 

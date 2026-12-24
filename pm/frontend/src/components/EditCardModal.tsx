@@ -15,7 +15,7 @@ type EditCardModalProps = {
     dueDate?: string | null,
     tags?: string[],
     assignee?: string | null
-  ) => void;
+  ) => Promise<boolean> | boolean | void;
 };
 
 export const EditCardModal = ({
@@ -31,6 +31,8 @@ export const EditCardModal = ({
   const [tags, setTags] = useState<string[]>(card.tags || []);
   const [tagInput, setTagInput] = useState("");
   const [assignee, setAssignee] = useState<string>(card.assignee || "");
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -47,19 +49,29 @@ export const EditCardModal = ({
     setTags(tags.filter((t) => t !== tagToRemove));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
-    onSave(
-      card.id,
-      title.trim(),
-      details.trim(),
-      priority,
-      dueDate || null,
-      tags,
-      assignee.trim() || null
-    );
-    onClose();
+    if (!title.trim() || isSaving) return;
+    setError(null);
+    setIsSaving(true);
+    try {
+      const result = await onSave(
+        card.id,
+        title.trim(),
+        details.trim(),
+        priority,
+        dueDate || null,
+        tags,
+        assignee.trim() || null
+      );
+      if (result === false) {
+        setError("Could not confirm changes were saved. Your edits are still here—please retry.");
+        return;
+      }
+      onClose();
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -85,6 +97,11 @@ export const EditCardModal = ({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          {error && (
+            <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/10 p-3 text-xs font-semibold text-red-400">
+              {error}
+            </div>
+          )}
           {/* Title */}
           <div>
             <label className="block text-[10px] font-bold uppercase tracking-wider text-[var(--gray-text)] font-mono">
@@ -243,9 +260,10 @@ export const EditCardModal = ({
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-[var(--accent-amber)] px-5 py-2 text-xs font-bold uppercase tracking-wider text-black shadow-md hover:brightness-110 transition"
+              disabled={isSaving}
+              className="rounded-xl bg-[var(--accent-amber)] px-5 py-2 text-xs font-bold uppercase tracking-wider text-black shadow-md hover:brightness-110 transition disabled:opacity-50"
             >
-              Save Changes
+              {isSaving ? "Saving..." : "Save Changes"}
             </button>
           </div>
         </form>

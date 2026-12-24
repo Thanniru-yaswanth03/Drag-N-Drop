@@ -1,15 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import type { Project } from "@/lib/api";
 
 type ProjectSwitcherProps = {
   projects: Project[];
   activeProjectId: string | null;
   onSelectProject: (projectId: string) => void;
-  onCreateProject: (name: string) => void;
-  onRenameProject: (projectId: string, name: string) => void;
-  onDeleteProject: (projectId: string) => void;
+  onCreateProject: (name: string) => Promise<boolean> | boolean | void;
+  onRenameProject: (projectId: string, name: string) => Promise<boolean> | boolean | void;
+  onDeleteProject: (projectId: string) => Promise<boolean> | boolean | void;
+  onModalOpenChange?: (isOpen: boolean) => void;
 };
 
 export const ProjectSwitcher = ({
@@ -19,11 +20,31 @@ export const ProjectSwitcher = ({
   onCreateProject,
   onRenameProject,
   onDeleteProject,
+  onModalOpenChange,
 }: ProjectSwitcherProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const [modalMode, setModalMode] = useState<"none" | "create" | "rename" | "delete">("none");
   const [newProjectName, setNewProjectName] = useState("");
   const [renameProjectName, setRenameProjectName] = useState("");
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+
+  useEffect(() => {
+    onModalOpenChange?.(modalMode !== "none");
+  }, [modalMode, onModalOpenChange]);
+
+  useEffect(() => {
+    if (modalMode === "none" && !isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsOpen(false);
+        setModalMode("none");
+        setModalError(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [modalMode, isOpen]);
 
   const safeProjects = Array.isArray(projects) ? projects : [];
 
@@ -35,40 +56,73 @@ export const ProjectSwitcher = ({
 
   const handleOpenCreate = () => {
     setNewProjectName("");
+    setModalError(null);
     setModalMode("create");
     setIsOpen(false);
   };
 
   const handleOpenRename = () => {
     setRenameProjectName(activeProject.name);
+    setModalError(null);
     setModalMode("rename");
     setIsOpen(false);
   };
 
   const handleOpenDelete = () => {
+    setModalError(null);
     setModalMode("delete");
     setIsOpen(false);
   };
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newProjectName.trim()) return;
-    await onCreateProject(newProjectName.trim());
-    setModalMode("none");
-    setNewProjectName("");
+    if (!newProjectName.trim() || isBusy) return;
+    setModalError(null);
+    setIsBusy(true);
+    try {
+      const ok = await onCreateProject(newProjectName.trim());
+      if (ok === false) {
+        setModalError("Could not create project. Please check your connection and retry.");
+        return;
+      }
+      setModalMode("none");
+      setNewProjectName("");
+    } finally {
+      setIsBusy(false);
+    }
   };
 
   const handleRenameSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!renameProjectName.trim() || !activeProject) return;
-    await onRenameProject(activeProject.id, renameProjectName.trim());
-    setModalMode("none");
+    if (!renameProjectName.trim() || !activeProject || isBusy) return;
+    setModalError(null);
+    setIsBusy(true);
+    try {
+      const ok = await onRenameProject(activeProject.id, renameProjectName.trim());
+      if (ok === false) {
+        setModalError("Could not rename project. Please check your connection and retry.");
+        return;
+      }
+      setModalMode("none");
+    } finally {
+      setIsBusy(false);
+    }
   };
 
   const handleDeleteConfirm = async () => {
-    if (!activeProject || projects.length <= 1) return;
-    await onDeleteProject(activeProject.id);
-    setModalMode("none");
+    if (!activeProject || projects.length <= 1 || isBusy) return;
+    setModalError(null);
+    setIsBusy(true);
+    try {
+      const ok = await onDeleteProject(activeProject.id);
+      if (ok === false) {
+        setModalError("Could not delete project. Only owners can delete projects.");
+        return;
+      }
+      setModalMode("none");
+    } finally {
+      setIsBusy(false);
+    }
   };
 
   return (
@@ -167,6 +221,11 @@ export const ProjectSwitcher = ({
               Create New Project
             </h3>
             <form onSubmit={handleCreateSubmit} className="mt-4 flex flex-col gap-4">
+              {modalError && (
+                <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-2.5 text-xs font-semibold text-red-400">
+                  {modalError}
+                </p>
+              )}
               <div>
                 <label className="text-[10px] font-bold uppercase tracking-wider text-[var(--gray-text)] font-mono">
                   Project Name
@@ -209,6 +268,11 @@ export const ProjectSwitcher = ({
               Rename Project
             </h3>
             <form onSubmit={handleRenameSubmit} className="mt-4 flex flex-col gap-4">
+              {modalError && (
+                <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-2.5 text-xs font-semibold text-red-400">
+                  {modalError}
+                </p>
+              )}
               <div>
                 <label className="text-[10px] font-bold uppercase tracking-wider text-[var(--gray-text)] font-mono">
                   Project Name
@@ -252,6 +316,11 @@ export const ProjectSwitcher = ({
             <p className="mt-2 text-xs text-[var(--gray-text)] leading-relaxed">
               Are you sure you want to delete <strong className="text-[var(--navy-dark)]">{activeProject.name}</strong>? All columns and tasks in this project will be permanently removed.
             </p>
+            {modalError && (
+              <p role="alert" className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 p-2.5 text-xs font-semibold text-red-400">
+                {modalError}
+              </p>
+            )}
 
             <div className="flex justify-end gap-2 pt-5">
               <button

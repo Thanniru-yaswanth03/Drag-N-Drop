@@ -110,7 +110,7 @@ describe("KanbanBoard", () => {
     });
   });
 
-  it("renames a column", async () => {
+  it("renames a column on blur", async () => {
     render(<KanbanBoard />);
     await waitFor(() => {
       expect(screen.getByText(/Workspace by YASH/i)).toBeInTheDocument();
@@ -128,8 +128,78 @@ describe("KanbanBoard", () => {
     const column = getFirstColumn();
     const input = within(column).getByLabelText("Column title");
     fireEvent.change(input, { target: { value: "New Name" } });
+    fireEvent.blur(input);
     await waitFor(() => {
       expect(input).toHaveValue("New Name");
+    });
+  });
+
+  it("does not falsely add a card or lose draft when createCard API fails", async () => {
+    const baseFetch = global.fetch as ReturnType<typeof vi.fn>;
+    global.fetch = vi.fn().mockImplementation((url, options) => {
+      const urlStr = typeof url === "string" ? url : url.toString();
+      if (urlStr.includes("/api/cards") && options?.method === "POST") {
+        return Promise.resolve({ ok: false, status: 500 } as Response);
+      }
+      return baseFetch(url, options);
+    });
+
+    render(<KanbanBoard />);
+    await waitFor(() => {
+      expect(screen.getByText(/Main Project/i)).toBeInTheDocument();
+    });
+
+    const column = getFirstColumn();
+    fireEvent.click(within(column).getByText(/Add Task/i));
+    const titleInput = await within(column).findByPlaceholderText(/Card title/i);
+    fireEvent.change(titleInput, { target: { value: "Should Not Fake Save" } });
+    fireEvent.submit(titleInput.closest("form")!);
+
+    await waitFor(() => {
+      expect(within(column).getByRole("alert")).toHaveTextContent(/draft is preserved/i);
+    });
+    expect(titleInput).toHaveValue("Should Not Fake Save");
+    expect(within(column).queryByText("Should Not Fake Save")).not.toBeInTheDocument();
+  });
+
+  it("moves a card using Move to Column select and rolls back on failure", async () => {
+    const baseFetch = global.fetch as ReturnType<typeof vi.fn>;
+    let failMove = true;
+    global.fetch = vi.fn().mockImplementation((url, options) => {
+      const urlStr = typeof url === "string" ? url : url.toString();
+      if (urlStr.includes("/api/board")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            columns: [
+              { id: "col-backlog", title: "Backlog", cardIds: ["c1"] },
+              { id: "col-done", title: "Done", cardIds: [] },
+            ],
+            cards: { c1: { id: "c1", title: "Portable Task", details: "" } },
+          }),
+        } as Response);
+      }
+      if (urlStr.includes("/move")) {
+        return Promise.resolve({ ok: !failMove, status: failMove ? 500 : 200 } as Response);
+      }
+      return baseFetch(url, options);
+    });
+
+    render(<KanbanBoard />);
+    const moveSelect = await screen.findByLabelText(/Move Portable Task to column/i);
+
+    fireEvent.change(moveSelect, { target: { value: "col-done" } });
+    await waitFor(() => {
+      expect(within(screen.getByTestId("column-col-backlog")).getByText("Portable Task")).toBeInTheDocument();
+    });
+
+    failMove = false;
+    fireEvent.change(await screen.findByLabelText(/Move Portable Task to column/i), {
+      target: { value: "col-done" },
+    });
+    await waitFor(() => {
+      expect(within(screen.getByTestId("column-col-done")).getByText("Portable Task")).toBeInTheDocument();
     });
   });
 

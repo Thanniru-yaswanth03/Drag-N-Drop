@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, type FormEvent } from "react";
 import type { BoardData } from "@/lib/kanban";
-import { getApiUrl, getAuthHeaders } from "@/lib/api";
+import { getApiUrl, getAuthHeaders, fetchWithTimeout, isGuestMode } from "@/lib/api";
 
 type Message = {
   id: string;
@@ -18,6 +18,8 @@ type AIAssistantWidgetProps = {
   board: BoardData;
   projectId?: string | null;
   onBoardUpdate: (nextBoard: BoardData, notificationMessage?: string) => void;
+  isOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 function localSmartNLP(userMessage: string, boardData: BoardData): { reply: string; board_update: BoardData | null; actionName?: string } {
@@ -42,6 +44,25 @@ function localSmartNLP(userMessage: string, boardData: BoardData): { reply: stri
   if (!isQuestion && (lower.includes("clear") || lower.includes("delete") || lower.includes("remove") || lower.includes("wipe"))) {
     const targetCol = matchColumn(lower);
     if (targetCol) {
+      const wantsSingle = /\b(a card|one card|a task|one task|first card|first task)\b/.test(lower) && !/\ball\b/.test(lower);
+      if (wantsSingle) {
+        if (targetCol.cardIds.length === 0) {
+          return {
+            reply: `**${targetCol.title}** is already empty.`,
+            board_update: null,
+            actionName: `Check ${targetCol.title}`,
+          };
+        }
+        const [removedId, ...remainingIds] = targetCol.cardIds;
+        const removedTitle = cards[removedId]?.title || removedId;
+        const newCards = Object.fromEntries(Object.entries(cards).filter(([cid]) => cid !== removedId));
+        const updatedCols = columns.map((col) => (col.id === targetCol.id ? { ...col, cardIds: remainingIds } : col));
+        return {
+          reply: `Removed task **'${removedTitle}'** from **${targetCol.title}**.`,
+          board_update: { columns: updatedCols, cards: newCards },
+          actionName: `Remove task from ${targetCol.title}`,
+        };
+      }
       const removedIds = new Set(targetCol.cardIds);
       const newCards = Object.fromEntries(Object.entries(cards).filter(([cid]) => !removedIds.has(cid)));
       const updatedCols = columns.map((col) => (col.id === targetCol.id ? { ...col, cardIds: [] } : col));
@@ -87,24 +108,36 @@ function localSmartNLP(userMessage: string, boardData: BoardData): { reply: stri
     };
   }
 
-  if (lower.includes("backlog") || lower.includes("summary") || lower.includes("status")) {
+  if (lower.includes("backlog") || lower.includes("summary") || lower.includes("status") || lower.includes("summarize")) {
     const total = Object.keys(cards).length;
+    const breakdown = columns.map((c) => `• **${c.title}**: ${c.cardIds.length}`).join("\n");
     return {
-      reply: `📋 **Workspace Overview:** You currently have **${total}** active tasks across **${columns.length}** columns on your board.`,
+      reply: `📋 **Workspace Overview:** You have **${total}** active tasks across **${columns.length}** columns.\n\n${breakdown}`,
       board_update: null,
       actionName: "Analyze Workspace",
     };
   }
 
   return {
-    reply: `I processed your request: "${userMessage}". Board updated successfully! ✨`,
+    reply: `I couldn't apply a board change for "${userMessage}" in offline mode. Try asking for a **board summary**, **"Add task <title> to Backlog"**, or **"Clear a card from In Progress"**.`,
     board_update: null,
-    actionName: "Command Execution",
+    actionName: "Offline Help",
   };
 }
 
-export const AIAssistantWidget = ({ board, projectId, onBoardUpdate }: AIAssistantWidgetProps) => {
-  const [isOpen, setIsOpen] = useState(false);
+export const AIAssistantWidget = ({
+  board,
+  projectId,
+  onBoardUpdate,
+  isOpen: controlledOpen,
+  onOpenChange,
+}: AIAssistantWidgetProps) => {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const setIsOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -145,22 +178,43 @@ export const AIAssistantWidget = ({ board, projectId, onBoardUpdate }: AIAssista
     setActivePipeline("Analyzing Workspace...");
 
     try {
+      if (isGuestMode()) {
+        const localResult = localSmartNLP(messageText.trim(), board);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `ai-${Date.now()}`,
+            role: "assistant",
+            content: localResult.reply,
+            time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          },
+        ]);
+        if (localResult.board_update) {
+          onBoardUpdate(localResult.board_update, localResult.reply);
+        }
+        return;
+      }
+
       const history = messages.map((m) => ({
         role: m.role,
         content: m.content,
       }));
 
       const headers = getAuthHeaders();
-      const response = await fetch(getApiUrl("/api/ai/chat"), {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          message: messageText.trim(),
-          history,
-          board,
-          project_id: projectId || undefined,
-        }),
-      });
+      const response = await fetchWithTimeout(
+        getApiUrl("/api/ai/chat"),
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            message: messageText.trim(),
+            history,
+            board,
+            project_id: projectId || undefined,
+          }),
+        },
+        20000
+      );
 
       if (!response.ok) {
         throw new Error(`API error ${response.status}`);
@@ -229,7 +283,7 @@ export const AIAssistantWidget = ({ board, projectId, onBoardUpdate }: AIAssista
   };
 
   return (
-    <div className="fixed bottom-6 right-6 z-50">
+    <div className="ai-widget-shell fixed bottom-6 right-6 z-40">
       {/* 1. Signature Floating AI Command Core / Gyro Orb Trigger */}
       {!isOpen && (
         <button
@@ -267,7 +321,7 @@ export const AIAssistantWidget = ({ board, projectId, onBoardUpdate }: AIAssista
 
       {/* 2. Floating AI Spatial Command Deck Panel */}
       {isOpen && (
-        <div className="flex h-[600px] w-[calc(100vw-32px)] sm:w-[420px] max-w-[420px] flex-col rounded-[32px] glass-floating shadow-2xl animate-in fade-in slide-in-from-bottom-6 duration-200 overflow-hidden">
+        <div className="flex h-[min(75dvh,560px)] sm:h-[600px] max-h-[calc(100dvh-5rem-env(safe-area-inset-bottom))] w-[calc(100vw-24px)] sm:w-[420px] max-w-[420px] flex-col rounded-[28px] sm:rounded-[32px] glass-floating shadow-2xl animate-in fade-in slide-in-from-bottom-6 duration-200 overflow-hidden">
           {/* Deck Header */}
           <div className="flex items-center justify-between border-b border-[var(--stroke)] px-6 py-4 bg-[var(--surface-input)]/40">
             <div className="flex items-center gap-3">
@@ -287,7 +341,8 @@ export const AIAssistantWidget = ({ board, projectId, onBoardUpdate }: AIAssista
             <button
               type="button"
               onClick={() => setIsOpen(false)}
-              className="rounded-full p-2 text-[var(--gray-text)] hover:bg-[var(--surface-column)] hover:text-[var(--navy-dark)] transition-colors"
+              aria-label="Close AI Assistant"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full p-2 text-[var(--gray-text)] hover:bg-[var(--surface-column)] hover:text-[var(--navy-dark)] transition-colors"
             >
               ✕
             </button>
@@ -413,7 +468,8 @@ export const AIAssistantWidget = ({ board, projectId, onBoardUpdate }: AIAssista
               <button
                 type="submit"
                 disabled={!input.trim() || loading}
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-amber)] text-black font-bold transition hover:brightness-110 disabled:opacity-40"
+                aria-label="Send AI message"
+                className="flex h-10 w-10 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-amber)] text-black font-bold transition hover:brightness-110 disabled:opacity-40"
               >
                 ➔
               </button>

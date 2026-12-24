@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import socket
+import time
 import sqlite3
 import urllib.parse
 import uuid
@@ -72,32 +73,41 @@ def mask_database_url(url: str) -> str:
         return "masked-database-url"
 
 
-_PG_HOST_VALIDATED: Dict[str, bool] = {}
+_PG_HOST_VALIDATED: Dict[str, tuple[bool, float]] = {}
+_PG_DNS_RETRY_SECONDS = 30.0
 
 
 def is_pg_host_resolvable(database_url: str) -> bool:
-    """Validate that the PostgreSQL target hostname is resolvable before attempting connection."""
-    if database_url in _PG_HOST_VALIDATED:
-        return _PG_HOST_VALIDATED[database_url]
+    """Validate that the PostgreSQL target hostname is resolvable before attempting connection.
+    Caches positive results permanently and negative results briefly so transient DNS failures
+    never permanently trap the app on a fallback engine.
+    """
+    cached = _PG_HOST_VALIDATED.get(database_url)
+    now = time.monotonic()
+    if cached is not None:
+        ok, checked_at = cached
+        if ok or (now - checked_at) < _PG_DNS_RETRY_SECONDS:
+            return ok
+    parsed = None
     try:
         parsed = urllib.parse.urlparse(database_url)
         hostname = parsed.hostname
         if not hostname:
-            _PG_HOST_VALIDATED[database_url] = False
+            _PG_HOST_VALIDATED[database_url] = (False, now)
             return False
         if hostname in ("localhost", "127.0.0.1", "::1"):
-            _PG_HOST_VALIDATED[database_url] = True
+            _PG_HOST_VALIDATED[database_url] = (True, now)
             return True
         socket.gethostbyname(hostname)
-        _PG_HOST_VALIDATED[database_url] = True
+        _PG_HOST_VALIDATED[database_url] = (True, now)
         return True
     except Exception as e:
         logger.warning(
-            "PostgreSQL target host '%s' could not be resolved (%s). Gracefully falling back to SQLite.",
+            "PostgreSQL target host '%s' could not be resolved (%s).",
             getattr(parsed, "hostname", "unknown"),
             e,
         )
-        _PG_HOST_VALIDATED[database_url] = False
+        _PG_HOST_VALIDATED[database_url] = (False, now)
         return False
 
 
@@ -268,12 +278,15 @@ def get_db_connection(db_target: Optional[Union[str, Path]] = None) -> DBConnect
         if url.startswith("postgres://"):
             url = "postgresql://" + url[len("postgres://"):]
 
+        strict_production_pg = config.ENVIRONMENT == "production" and db_target is None
+        pg_failure_reason: Optional[str] = None
+
         if not HAS_PSYCOPG:
-            logger.warning("psycopg is not installed. Falling back to SQLite.")
+            pg_failure_reason = "psycopg is not installed"
+            logger.error("PostgreSQL configured but psycopg is not installed.")
         elif not is_pg_host_resolvable(url):
-            logger.warning(
-                "PostgreSQL host in DATABASE_URL cannot be resolved (expired/deleted). Falling back to SQLite."
-            )
+            pg_failure_reason = "PostgreSQL host could not be resolved"
+            logger.error("PostgreSQL host in DATABASE_URL cannot be resolved.")
         else:
             try:
                 # Use connection pool for high concurrency and reuse
@@ -286,10 +299,15 @@ def get_db_connection(db_target: Optional[Union[str, Path]] = None) -> DBConnect
                 raw_conn = psycopg.connect(url, row_factory=dict_row, autocommit=False)
                 return DBConnection(raw_conn, is_postgres=True, pool_conn=False)
             except Exception as direct_err:
-                logger.error(
-                    "PostgreSQL connection failed (%s). Gracefully falling back to SQLite persistence engine.",
-                    direct_err,
-                )
+                pg_failure_reason = str(direct_err)
+                logger.error("PostgreSQL connection failed (%s).", direct_err)
+
+        if strict_production_pg:
+            raise RuntimeError(
+                f"Authoritative PostgreSQL database is unavailable ({pg_failure_reason}). "
+                "Refusing silent SQLite fallback in production to prevent data loss."
+            )
+        logger.warning("Non-production fallback to SQLite persistence engine.")
 
     # SQLite connection
     target_path = get_database_path(db_target)
@@ -362,9 +380,14 @@ def get_database_diagnostics(db_target: Optional[Union[str, Path]] = None) -> Di
     board_count = 0
     card_count = 0
     session_count = 0
+    reachable = False
+    connection_error: Optional[str] = None
+    active_engine = engine
 
     try:
         conn = get_db_connection(db_target)
+        reachable = True
+        active_engine = "postgresql" if conn.is_postgres else "sqlite"
         cursor = conn.cursor()
 
         if not is_pg:
@@ -415,10 +438,15 @@ def get_database_diagnostics(db_target: Optional[Union[str, Path]] = None) -> Di
 
         conn.close()
     except Exception as e:
+        connection_error = str(e)
         logger.error("Error collecting database diagnostics: %s", e)
 
     return {
         "engine": engine,
+        "activeEngine": active_engine,
+        "reachable": reachable,
+        "fallbackActive": is_pg and active_engine != "postgresql" and reachable,
+        "connectionError": connection_error,
         "configuredUrl": mask_database_url(os.getenv("DATABASE_URL", "").strip()) or None,
         "configuredPath": os.getenv("DATABASE_PATH", "").strip() or None,
         "resolvedPath": resolved_target,
@@ -658,11 +686,14 @@ def verify_session_token(token: str, db_path: Optional[Union[str, Path]] = None)
         conn.close()
         return None
 
-    # Enforce session expiration
+    # Enforce session expiration (fail closed on malformed timestamps)
     expires_at = row["expires_at"]
     if expires_at:
         try:
-            exp_dt = datetime.fromisoformat(str(expires_at))
+            exp_str = str(expires_at).strip()
+            if exp_str.endswith("Z"):
+                exp_str = exp_str[:-1] + "+00:00"
+            exp_dt = datetime.fromisoformat(exp_str)
             if exp_dt.tzinfo is None:
                 exp_dt = exp_dt.replace(tzinfo=timezone.utc)
             if datetime.now(timezone.utc) > exp_dt:
@@ -671,7 +702,9 @@ def verify_session_token(token: str, db_path: Optional[Union[str, Path]] = None)
                 conn.close()
                 return None
         except Exception:
-            pass
+            logger.warning("Rejecting session with malformed expires_at value")
+            conn.close()
+            return None
 
     conn.close()
     return {"userId": row["user_id"], "username": row["username"]}
@@ -767,9 +800,22 @@ def authenticate_user(username: str, password: str, db_path: Optional[Union[str,
             logger.info("LOGIN_SUCCESS user=%s", username_clean)
             return create_session(row["username"], db_path=db_path)
 
-        # Legacy backward compatibility check with old static salt if migrating
+        # Legacy backward compatibility check with old static salt; transparently re-hash with per-user salt
         if salt == "legacy" and verify_password(password, row["password_hash"], "drag_n_drop_salt"):
-            logger.info("LOGIN_SUCCESS_LEGACY user=%s", username_clean)
+            logger.info("LOGIN_SUCCESS_LEGACY user=%s upgrading_hash=true", username_clean)
+            try:
+                new_salt = secrets.token_hex(16)
+                new_hash = hash_password(password, new_salt)
+                up_conn = get_db_connection(db_path)
+                up_cur = up_conn.cursor()
+                up_cur.execute(
+                    "UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?",
+                    (new_hash, new_salt, row["id"]),
+                )
+                up_conn.commit()
+                up_conn.close()
+            except Exception as upgrade_err:
+                logger.warning("Failed to upgrade legacy password hash for user=%s: %s", username_clean, upgrade_err)
             return create_session(row["username"], db_path=db_path)
 
         logger.warning("LOGIN_FAILED user=%s reason=invalid_password", username_clean)
@@ -1394,10 +1440,38 @@ def move_card(card_id: str, destination_column_id: str, position: int = 0, user_
         conn.close()
         return None
 
+    source_column_id = existing["column_id"]
+
+    # Re-index source and destination columns atomically so card order persists across refreshes
     cursor.execute(
-        "UPDATE cards SET column_id = ?, position = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (destination_column_id, position, card_id),
+        "SELECT id FROM cards WHERE column_id = ? AND id != ? ORDER BY position ASC, created_at ASC",
+        (source_column_id, card_id),
     )
+    source_ids = [r["id"] for r in cursor.fetchall()]
+
+    if source_column_id == destination_column_id:
+        dest_ids = list(source_ids)
+    else:
+        for idx, cid in enumerate(source_ids):
+            cursor.execute("UPDATE cards SET position = ? WHERE id = ?", (idx, cid))
+        cursor.execute(
+            "SELECT id FROM cards WHERE column_id = ? AND id != ? ORDER BY position ASC, created_at ASC",
+            (destination_column_id, card_id),
+        )
+        dest_ids = [r["id"] for r in cursor.fetchall()]
+
+    insert_at = max(0, min(int(position or 0), len(dest_ids)))
+    dest_ids.insert(insert_at, card_id)
+
+    for idx, cid in enumerate(dest_ids):
+        if cid == card_id:
+            cursor.execute(
+                "UPDATE cards SET column_id = ?, position = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (destination_column_id, idx, cid),
+            )
+        else:
+            cursor.execute("UPDATE cards SET position = ? WHERE id = ?", (idx, cid))
+
     conn.commit()
     conn.close()
 

@@ -27,10 +27,10 @@ A modern, enterprise-grade Kanban project management application featuring dynam
 ## ✨ Features
 
 - 🖱️ **Drag and Drop Engine**: Smooth card reordering across workflow columns powered by `@dnd-kit`.
-- 📱 **Mobile Touch & Viewport Optimization**: Vertical stacked column layout on mobile screens (`< 1024px`), touch-sensor activation constraint (`delay: 200ms`, `tolerance: 8px`), `touch-action: none` on card elements to eliminate touch drag glitches, viewport scale controls (`initial-scale=1`, `maximum-scale=1`, `user-scalable=no`), and `-webkit-text-size-adjust: 100%` input rules to prevent iOS Safari auto-zooming.
-- 🔐 **Authentication & Cryptographic Sessions**: Cryptographically random session token generation (`secrets.token_hex(24)`), constant-time PBKDF2-HMAC-SHA256 password hashing with per-user cryptographic salts (100,000 iterations), atomic transaction handling with immediate query-back persistence verification, session verification with expiration, and server-side revocation on logout.
-- 💾 **Authoritative Persistent Database (PostgreSQL + SQLite)**: Production-grade dual-engine persistence layer supporting managed **PostgreSQL** via `DATABASE_URL` (with thread-safe connection pooling via `psycopg-pool`, automatic parameter translation, and non-destructive schema migrations) and local **SQLite** fallback (with WAL mode, Foreign Keys ON, and Busy Timeout). Ensures 100% data persistence across Render free-tier spin-downs, container restarts, and redeployments.
-- 🩺 **Runtime Database Diagnostics**: Safe live diagnostic endpoint (`/api/health` and `/api/diagnostics/db`) reporting active database engine (`postgresql` / `sqlite`), masked connection target, journal mode, connection pool status, and active record counts without exposing credentials.
+- 📱 **Mobile Touch & Viewport Optimization**: Horizontal swipeable snap columns on mobile/tablet (`< 1024px`) with column jump pills, a dedicated accessible drag-handle button, touch-friendly `Move to` column selectors, `44px`+ touch targets, `env(safe-area-inset-bottom)` spacing, and `16px` mobile inputs to prevent iOS Safari auto-zooming.
+- 🔐 **Authentication & Cryptographic Sessions**: Cryptographically random session token generation (`secrets.token_hex(24)`), constant-time PBKDF2-HMAC-SHA256 password hashing with per-user cryptographic salts (100,000 iterations), transparent legacy hash upgrades, cross-tab sync, expiration enforcement (failing closed on malformed timestamps), cold-start retry handling, and server-side revocation on logout.
+- 💾 **Authoritative Persistent Database (PostgreSQL + SQLite)**: Dual-engine persistence layer supporting free managed **PostgreSQL** (Neon or Supabase) via `DATABASE_URL` (with thread-safe `psycopg-pool` connection pooling, atomic card reordering, and non-destructive schema migrations) and local **SQLite** for development/testing. Production refuses silent SQLite fallback when PostgreSQL is configured so writes are never lost on ephemeral containers.
+- 🩺 **Runtime Database Diagnostics**: Public `/api/health` and `/api/health/db` endpoints report only non-sensitive reachability status; detailed diagnostics require an authenticated session token.
 - 📁 **Multi-Project Workspace**: Create, switch, rename, and isolate independent Kanban project boards.
 - 🤖 **AI Kanban Assistant & Model Failover**: Conversational AI parsing natural language prompts with model failover stack (`openai/gpt-4o-mini` -> `meta-llama/llama-3.3-70b-instruct` -> `openrouter/auto` -> Smart Local NLP).
 - ⚡ **Real-Time WebSockets**: Live multi-user synchronization across active project sessions (`/ws/projects/{id}`).
@@ -59,8 +59,33 @@ A modern, enterprise-grade Kanban project management application featuring dynam
 
 ### DevOps & Cloud Infrastructure
 - **Containerization**: Multi-stage Docker (`python:3.13-slim` + `node:20-alpine`), Dynamic `PORT` binding
-- **Hosting**: Render.com (Cloud Backend API with managed PostgreSQL connection) + Vercel (Edge CDN Frontend)
+- **Hosting**: Render.com Free Web Service (Cloud Backend API) + Neon or Supabase Free PostgreSQL + Vercel Free (Edge CDN Frontend)
 - **Version Control**: Git & GitHub (`origin main`)
+
+---
+
+## 💸 Zero-Cost Production Deployment (Free Tier Only)
+
+Render Free web services have an **ephemeral filesystem** (no paid persistent disk). To preserve users, sessions, projects, and cards across restarts and redeploys without any paid plan:
+
+1. **Database (Free Managed PostgreSQL)**
+   - Create a free PostgreSQL database on **Neon** or **Supabase** (avoid Render's free Postgres for long-term data, as it expires after 30 days).
+   - Copy the pooled/standard PostgreSQL connection string (`postgresql://...?sslmode=require`).
+   - If you already have a working PostgreSQL database, reuse it directly and back it up before any schema change.
+
+2. **Backend (Render Free Web Service via `render.yaml`)**
+   - `render.yaml` is configured with `plan: free` and **no paid disk**.
+   - Configure these environment variables in Render Dashboard:
+     - `ENVIRONMENT`: `production`
+     - `DATABASE_URL`: your Neon or Supabase `postgresql://...` URL
+     - `SECRET_KEY`: auto-generated by Render (`generateValue: true`) or a dedicated random string
+     - `CORS_ORIGINS`: `https://drag-n-drop-lilac.vercel.app` (comma-separated if you add custom origins)
+     - `OPENROUTER_API_KEY`: optional (falls back to built-in Smart Local NLP if unset)
+   - After deploying, check `GET /api/health/db` and confirm `"engine": "postgresql"`, `"reachable": true`, and `"fallbackActive": false`.
+
+3. **Frontend (Vercel Free)**
+   - Build command / output directory are configured in `vercel.json` (`pm/frontend/out`).
+   - Optionally set `NEXT_PUBLIC_API_URL` to your Render backend URL if it changes from `https://drag-n-drop-28p3.onrender.com`.
 
 
 

@@ -2,23 +2,19 @@ services:
   - type: web
     name: drag-n-drop-backend
     env: docker
-    plan: starter
+    plan: free
     dockerfilePath: Dockerfile
-    disk:
-      name: pm-data
-      mountPath: /data
-      sizeGB: 1
     envVars:
       - key: DATABASE_URL
         sync: false
-      - key: DATABASE_PATH
-        value: /data/pm.db
       - key: CORS_ORIGINS
-        value: "*"
+        value: https://drag-n-drop-lilac.vercel.app
       - key: ENVIRONMENT
         value: production
       - key: SECRET_KEY
         generateValue: true
+      - key: OPENROUTER_API_KEY
+        sync: false
 
 
 

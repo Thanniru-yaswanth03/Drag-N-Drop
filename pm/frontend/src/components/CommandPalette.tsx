@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import type { BoardData, Card } from "@/lib/kanban";
 import type { Project } from "@/lib/api";
-import type { FilterOptions, SortOptionType } from "@/lib/filterUtils";
+import type { FilterOptions } from "@/lib/filterUtils";
 
 type CommandPaletteProps = {
   isOpen: boolean;
@@ -66,11 +66,11 @@ export const CommandPalette = ({
 
   // Focus input when opened
   useEffect(() => {
-    if (isOpen) {
-      setQuery("");
-      setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
+    if (!isOpen) return;
+    const timer = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 50);
+    return () => clearTimeout(timer);
   }, [isOpen]);
 
   // Build searchable items list
@@ -312,19 +312,16 @@ export const CommandPalette = ({
     );
   }, [allItems, query]);
 
-  // Reset selected index when filtered items change
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [filteredItems]);
+  const activeIndex = Math.min(selectedIndex, Math.max(0, filteredItems.length - 1));
 
   // Scroll active item into view
   useEffect(() => {
     if (!listRef.current) return;
-    const activeEl = listRef.current.querySelector(`[data-index="${selectedIndex}"]`);
+    const activeEl = listRef.current.querySelector(`[data-index="${activeIndex}"]`);
     if (activeEl) {
       activeEl.scrollIntoView({ block: "nearest" });
     }
-  }, [selectedIndex]);
+  }, [activeIndex]);
 
   // Keyboard navigation inside palette
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -333,13 +330,13 @@ export const CommandPalette = ({
       onClose();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSelectedIndex((prev) => (prev + 1) % Math.max(1, filteredItems.length));
+      setSelectedIndex((prev) => (Math.min(prev, Math.max(0, filteredItems.length - 1)) + 1) % Math.max(1, filteredItems.length));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setSelectedIndex((prev) => (prev - 1 + filteredItems.length) % Math.max(1, filteredItems.length));
+      setSelectedIndex((prev) => (Math.min(prev, Math.max(0, filteredItems.length - 1)) - 1 + Math.max(1, filteredItems.length)) % Math.max(1, filteredItems.length));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const selected = filteredItems[selectedIndex];
+      const selected = filteredItems[activeIndex];
       if (selected) {
         selected.action();
       }
@@ -368,7 +365,10 @@ export const CommandPalette = ({
             ref={inputRef}
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIndex(0);
+            }}
             placeholder="Type a command or search tasks across the board..."
             className="w-full bg-transparent text-sm font-semibold text-[var(--navy-dark)] outline-none placeholder:text-[var(--gray-text)]"
             aria-label="Command search input"
@@ -395,7 +395,7 @@ export const CommandPalette = ({
             </div>
           ) : (
             filteredItems.map((item, idx) => {
-              const isSelected = idx === selectedIndex;
+              const isSelected = idx === activeIndex;
               return (
                 <div
                   key={item.id}

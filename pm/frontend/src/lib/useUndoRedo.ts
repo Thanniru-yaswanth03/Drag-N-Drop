@@ -1,90 +1,98 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
+
+type HistoryState<T> = {
+  past: T[];
+  present: T;
+  future: T[];
+};
 
 export function useUndoRedo<T>(initialState: T, maxHistory: number = 20) {
-  const [past, setPast] = useState<T[]>([]);
-  const [present, setPresent] = useState<T>(initialState);
-  const [future, setFuture] = useState<T[]>([]);
+  const [history, setHistory] = useState<HistoryState<T>>({
+    past: [],
+    present: initialState,
+    future: [],
+  });
+  const historyRef = useRef<HistoryState<T>>(history);
 
-  const canUndo = past.length > 0;
-  const canRedo = future.length > 0;
+  const commit = useCallback((next: HistoryState<T>) => {
+    historyRef.current = next;
+    setHistory(next);
+  }, []);
+
+  const canUndo = history.past.length > 0;
+  const canRedo = history.future.length > 0;
 
   const set = useCallback(
     (newState: T | ((prev: T) => T)) => {
-      setPresent((currentPresent) => {
-        const computedState =
-          typeof newState === "function"
-            ? (newState as (prev: T) => T)(currentPresent)
-            : newState;
+      const current = historyRef.current;
+      const computedState =
+        typeof newState === "function"
+          ? (newState as (prev: T) => T)(current.present)
+          : newState;
 
-        if (computedState === currentPresent) return currentPresent;
+      if (computedState === current.present) return;
 
-        setPast((prevPast) => {
-          const nextPast = [...prevPast, currentPresent];
-          if (nextPast.length > maxHistory) {
-            return nextPast.slice(nextPast.length - maxHistory);
-          }
-          return nextPast;
-        });
+      const nextPast = [...current.past, current.present];
+      if (nextPast.length > maxHistory) {
+        nextPast.splice(0, nextPast.length - maxHistory);
+      }
 
-        setFuture([]);
-        return computedState;
+      commit({
+        past: nextPast,
+        present: computedState,
+        future: [],
       });
     },
-    [maxHistory]
+    [maxHistory, commit]
   );
 
-  const reset = useCallback((newInitialState: T) => {
-    setPast([]);
-    setPresent(newInitialState);
-    setFuture([]);
-  }, []);
+  const reset = useCallback(
+    (newInitialState: T) => {
+      commit({
+        past: [],
+        present: newInitialState,
+        future: [],
+      });
+    },
+    [commit]
+  );
 
   const undo = useCallback((): T | null => {
-    let resultState: T | null = null;
-    setPast((prevPast) => {
-      if (prevPast.length === 0) return prevPast;
-      const previous = prevPast[prevPast.length - 1];
-      const newPast = prevPast.slice(0, prevPast.length - 1);
-
-      setPresent((currentPresent) => {
-        setFuture((prevFuture) => [currentPresent, ...prevFuture]);
-        resultState = previous;
-        return previous;
-      });
-
-      return newPast;
+    const current = historyRef.current;
+    if (current.past.length === 0) return null;
+    const previous = current.past[current.past.length - 1];
+    const newPast = current.past.slice(0, current.past.length - 1);
+    commit({
+      past: newPast,
+      present: previous,
+      future: [current.present, ...current.future],
     });
-    return resultState;
-  }, []);
+    return previous;
+  }, [commit]);
 
   const redo = useCallback((): T | null => {
-    let resultState: T | null = null;
-    setFuture((prevFuture) => {
-      if (prevFuture.length === 0) return prevFuture;
-      const next = prevFuture[0];
-      const newFuture = prevFuture.slice(1);
-
-      setPresent((currentPresent) => {
-        setPast((prevPast) => [...prevPast, currentPresent]);
-        resultState = next;
-        return next;
-      });
-
-      return newFuture;
+    const current = historyRef.current;
+    if (current.future.length === 0) return null;
+    const next = current.future[0];
+    const newFuture = current.future.slice(1);
+    commit({
+      past: [...current.past, current.present],
+      present: next,
+      future: newFuture,
     });
-    return resultState;
-  }, []);
+    return next;
+  }, [commit]);
 
   return {
-    state: present,
+    state: history.present,
     set,
     reset,
     undo,
     redo,
     canUndo,
     canRedo,
-    historyLength: past.length,
+    historyLength: history.past.length,
   };
 }

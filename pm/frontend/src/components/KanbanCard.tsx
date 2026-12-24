@@ -4,12 +4,16 @@ import { memo, useState, useRef, useCallback } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import clsx from "clsx";
-import type { Card } from "@/lib/kanban";
+import type { Card, Column } from "@/lib/kanban";
+import { parseLocalDate } from "@/lib/filterUtils";
 
 type KanbanCardProps = {
   card: Card;
   onDelete: (cardId: string) => void;
   onEdit?: (card: Card) => void;
+  columns?: Column[];
+  currentColumnId?: string;
+  onMoveToColumn?: (cardId: string, destinationColumnId: string) => void;
 };
 
 const priorityConfig = {
@@ -33,7 +37,14 @@ const priorityConfig = {
   },
 };
 
-export const KanbanCard = memo(({ card, onDelete, onEdit }: KanbanCardProps) => {
+export const KanbanCard = memo(({
+  card,
+  onDelete,
+  onEdit,
+  columns,
+  currentColumnId,
+  onMoveToColumn,
+}: KanbanCardProps) => {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: card.id });
 
@@ -92,14 +103,16 @@ export const KanbanCard = memo(({ card, onDelete, onEdit }: KanbanCardProps) => 
     transition: isDragging
       ? undefined
       : transition || (tilt.active ? "transform 0.05s ease-out" : "transform 0.15s ease, box-shadow 0.15s ease"),
-    touchAction: "none",
+    touchAction: "pan-x pan-y",
   };
 
   const priority = card.priority || "medium";
   const pStyle = priorityConfig[priority] || priorityConfig.medium;
 
-  const isOverdue =
-    card.dueDate && new Date(card.dueDate) < new Date(new Date().setHours(0, 0, 0, 0));
+  const dueLocal = parseLocalDate(card.dueDate);
+  const todayLocal = new Date();
+  todayLocal.setHours(0, 0, 0, 0);
+  const isOverdue = Boolean(dueLocal && dueLocal < todayLocal);
 
   return (
     <article
@@ -109,13 +122,11 @@ export const KanbanCard = memo(({ card, onDelete, onEdit }: KanbanCardProps) => 
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       className={clsx(
-        "group relative rounded-2xl border p-4 transition-colors duration-150 cursor-grab active:cursor-grabbing select-none overflow-hidden",
+        "group relative rounded-2xl border p-4 transition-colors duration-150 select-none overflow-hidden",
         isDragging
           ? "opacity-20 border-2 border-dashed border-[var(--accent-amber)] bg-[var(--accent-amber)]/5 shadow-none"
           : "border-[var(--stroke)] bg-[var(--surface-card)] hover:bg-[var(--surface-card-hover)] shadow-[var(--shadow-card)] hover:shadow-[var(--shadow)] hover:border-[var(--stroke-highlight)]"
       )}
-      {...attributes}
-      {...listeners}
     >
       {/* Specular dynamic light sheen on hover */}
       {tilt.active && !isDragging && (
@@ -128,18 +139,31 @@ export const KanbanCard = memo(({ card, onDelete, onEdit }: KanbanCardProps) => 
         />
       )}
 
-      {/* Top Header: Priority Badge & Micro Actions */}
-      <div className="flex items-center justify-between gap-2 mb-2.5">
-        <span
-          className={clsx(
-            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider transition-transform group-hover:scale-[1.02]",
-            pStyle.badge
-          )}
-        >
-          <span className={clsx("h-1.5 w-1.5 rounded-full", pStyle.dot)} />
-          <span>{pStyle.icon}</span>
-          <span>{pStyle.label}</span>
-        </span>
+      {/* Top Header: Drag Handle, Priority Badge & Micro Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label={`Drag ${card.title}`}
+            title="Drag to reorder or move between columns"
+            style={{ touchAction: "none" }}
+            className="inline-flex items-center justify-center rounded-lg border border-[var(--stroke)] bg-[var(--surface-input)] px-1.5 py-1 text-xs text-[var(--gray-text)] hover:text-[var(--accent-amber)] hover:border-[var(--accent-amber)]/40 cursor-grab active:cursor-grabbing focus:outline-none focus:ring-2 focus:ring-[var(--accent-amber)]/60"
+            {...attributes}
+            {...listeners}
+          >
+            <span aria-hidden="true" className="leading-none tracking-tighter">⠿</span>
+          </button>
+          <span
+            className={clsx(
+              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider transition-transform group-hover:scale-[1.02]",
+              pStyle.badge
+            )}
+          >
+            <span className={clsx("h-1.5 w-1.5 rounded-full", pStyle.dot)} />
+            <span>{pStyle.icon}</span>
+            <span>{pStyle.label}</span>
+          </span>
+        </div>
 
         <div className="flex items-center gap-1 opacity-70 group-hover:opacity-100 transition-opacity duration-150">
           {onEdit && (
@@ -147,6 +171,7 @@ export const KanbanCard = memo(({ card, onDelete, onEdit }: KanbanCardProps) => 
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
@@ -162,6 +187,7 @@ export const KanbanCard = memo(({ card, onDelete, onEdit }: KanbanCardProps) => 
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               e.preventDefault();
@@ -226,6 +252,42 @@ export const KanbanCard = memo(({ card, onDelete, onEdit }: KanbanCardProps) => 
           </span>
         )}
       </div>
+
+      {/* Touch-friendly Move to Column action */}
+      {columns && columns.length > 1 && currentColumnId && onMoveToColumn && (
+        <div
+          className="mt-2.5 pt-2 border-t border-[var(--stroke)]/60 flex items-center gap-2"
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <label
+            htmlFor={`move-${card.id}`}
+            className="text-[10px] font-bold uppercase tracking-wider text-[var(--gray-text)] font-mono shrink-0"
+          >
+            Move to
+          </label>
+          <select
+            id={`move-${card.id}`}
+            aria-label={`Move ${card.title} to column`}
+            value={currentColumnId}
+            onChange={(e) => {
+              const destId = e.target.value;
+              if (destId && destId !== currentColumnId) {
+                onMoveToColumn(card.id, destId);
+              }
+            }}
+            className="flex-1 min-w-0 rounded-xl border border-[var(--stroke)] bg-[var(--surface-input)] px-2.5 pr-2 py-1.5 text-xs font-semibold text-[var(--navy-dark)] outline-none focus:border-[var(--accent-amber)] cursor-pointer"
+          >
+            {columns.map((col) => (
+              <option key={col.id} value={col.id}>
+                {col.title}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
     </article>
   );
 });

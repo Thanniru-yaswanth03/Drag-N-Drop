@@ -41,6 +41,22 @@ export const defaultFilterOptions: FilterOptions = {
 export const defaultSortOption: SortOptionType = "default";
 
 /**
+ * Parses a YYYY-MM-DD date string in local calendar time to avoid UTC off-by-one shifts.
+ */
+export function parseLocalDate(dateStr?: string | null): Date | null {
+  if (!dateStr) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (match) {
+    const [, y, m, d] = match;
+    return new Date(Number(y), Number(m) - 1, Number(d));
+  }
+  const parsed = new Date(dateStr);
+  if (Number.isNaN(parsed.getTime())) return null;
+  parsed.setHours(0, 0, 0, 0);
+  return parsed;
+}
+
+/**
  * Extracts all unique tags across the board cards.
  */
 export function extractAvailableTags(cards: Record<string, Card>): string[] {
@@ -130,14 +146,18 @@ function sortCardIds(
         return timeB - timeA;
       }
       case "due-asc": {
-        if (!cardA.dueDate) return 1;
-        if (!cardB.dueDate) return -1;
-        return new Date(cardA.dueDate).getTime() - new Date(cardB.dueDate).getTime();
+        const timeA = parseLocalDate(cardA.dueDate)?.getTime();
+        const timeB = parseLocalDate(cardB.dueDate)?.getTime();
+        if (timeA === undefined) return 1;
+        if (timeB === undefined) return -1;
+        return timeA - timeB;
       }
       case "due-desc": {
-        if (!cardA.dueDate) return 1;
-        if (!cardB.dueDate) return -1;
-        return new Date(cardB.dueDate).getTime() - new Date(cardA.dueDate).getTime();
+        const timeA = parseLocalDate(cardA.dueDate)?.getTime();
+        const timeB = parseLocalDate(cardB.dueDate)?.getTime();
+        if (timeA === undefined) return 1;
+        if (timeB === undefined) return -1;
+        return timeB - timeA;
       }
       case "priority-desc": {
         const rankA = PRIORITY_RANK[cardA.priority || "medium"] || 2;
@@ -227,8 +247,10 @@ export function filterAndSortBoard(
         if (!dueDateStr) {
           continue;
         }
-        const cardDate = new Date(dueDateStr);
-        cardDate.setHours(0, 0, 0, 0);
+        const cardDate = parseLocalDate(dueDateStr);
+        if (!cardDate) {
+          continue;
+        }
 
         if (filters.dueDateFilter === "overdue" && cardDate >= todayStart) {
           continue;

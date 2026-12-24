@@ -5,21 +5,33 @@ import { useState, type FormEvent } from "react";
 const initialFormState = { title: "", details: "" };
 
 type NewCardFormProps = {
-  onAdd: (title: string, details: string) => void;
+  onAdd: (title: string, details: string) => Promise<boolean> | boolean | void;
 };
 
 export const NewCardForm = ({ onAdd }: NewCardFormProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const [formState, setFormState] = useState(initialFormState);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!formState.title.trim()) {
+    if (!formState.title.trim() || isSubmitting) {
       return;
     }
-    onAdd(formState.title.trim(), formState.details.trim());
-    setFormState(initialFormState);
-    setIsOpen(false);
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      const result = await onAdd(formState.title.trim(), formState.details.trim());
+      if (result === false) {
+        setError("Could not confirm task save. Your draft is preserved—check the board before retrying.");
+        return;
+      }
+      setFormState(initialFormState);
+      setIsOpen(false);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -76,17 +88,25 @@ export const NewCardForm = ({ onAdd }: NewCardFormProps) => {
             />
           </div>
 
+          {error && (
+            <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-400">
+              {error}
+            </p>
+          )}
+
           <div className="flex items-center gap-2 pt-1">
             <button
               type="submit"
-              className="flex-1 rounded-xl bg-[var(--accent-amber)] px-3 py-2 text-xs font-bold uppercase tracking-wider text-black shadow-md transition hover:brightness-110 active:scale-95"
+              disabled={isSubmitting}
+              className="flex-1 rounded-xl bg-[var(--accent-amber)] px-3 py-2 text-xs font-bold uppercase tracking-wider text-black shadow-md transition hover:brightness-110 active:scale-95 disabled:opacity-50"
             >
-              Add Task
+              {isSubmitting ? "Adding..." : "Add Task"}
             </button>
             <button
               type="button"
               onClick={() => {
                 setIsOpen(false);
+                setError(null);
                 setFormState(initialFormState);
               }}
               className="rounded-xl border border-[var(--stroke)] bg-[var(--surface-column)] px-3 py-2 text-xs font-semibold uppercase tracking-wide text-[var(--gray-text)] transition hover:text-[var(--navy-dark)]"

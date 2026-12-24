@@ -1,6 +1,6 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useState } from "react";
 import clsx from "clsx";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -10,12 +10,14 @@ import { NewCardForm } from "@/components/NewCardForm";
 
 type KanbanColumnProps = {
   column: Column;
+  allColumns?: Column[];
   cards: Card[];
   onRename: (columnId: string, title: string) => void;
-  onAddCard: (columnId: string, title: string, details: string) => void;
+  onAddCard: (columnId: string, title: string, details: string) => Promise<boolean> | boolean | void;
   onDeleteCard: (columnId: string, cardId: string) => void;
   onEditCard?: (card: Card) => void;
   onClearColumn?: (columnId: string) => void;
+  onMoveCardToColumn?: (cardId: string, destinationColumnId: string) => void;
 };
 
 const columnAccents: Record<string, { beacon: string; glow: string; text: string }> = {
@@ -49,14 +51,28 @@ const columnAccents: Record<string, { beacon: string; glow: string; text: string
 export const KanbanColumn = memo(
   ({
     column,
+    allColumns,
     cards,
     onRename,
     onAddCard,
     onDeleteCard,
     onEditCard,
     onClearColumn,
+    onMoveCardToColumn,
   }: KanbanColumnProps) => {
     const { setNodeRef, isOver } = useDroppable({ id: column.id });
+    const [editingTitle, setEditingTitle] = useState<string | null>(null);
+    const draftTitle = editingTitle !== null ? editingTitle : column.title;
+
+    const commitTitle = () => {
+      const current = editingTitle !== null ? editingTitle : column.title;
+      const trimmed = current.trim();
+      setEditingTitle(null);
+      if (trimmed && trimmed !== column.title) {
+        onRename(column.id, trimmed);
+      }
+    };
+
     const accent = columnAccents[column.id] || {
       beacon: "bg-amber-400",
       glow: "shadow-[0_0_12px_rgba(245,158,11,0.4)]",
@@ -104,8 +120,18 @@ export const KanbanColumn = memo(
             </div>
 
             <input
-              value={column.title}
-              onChange={(event) => onRename(column.id, event.target.value)}
+              value={draftTitle}
+              onFocus={() => setEditingTitle(column.title)}
+              onChange={(event) => setEditingTitle(event.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.currentTarget.blur();
+                } else if (event.key === "Escape") {
+                  setEditingTitle(null);
+                  event.currentTarget.blur();
+                }
+              }}
               className="mt-2 w-full bg-transparent font-display text-base sm:text-lg font-bold text-[var(--navy-dark)] outline-none focus:ring-1 focus:ring-[var(--accent-amber)]/60 rounded-xl px-2 py-0.5 transition"
               aria-label="Column title"
             />
@@ -119,8 +145,11 @@ export const KanbanColumn = memo(
               <KanbanCard
                 key={card.id}
                 card={card}
+                columns={allColumns}
+                currentColumnId={column.id}
                 onDelete={(cardId) => onDeleteCard(column.id, cardId)}
                 onEdit={onEditCard}
+                onMoveToColumn={onMoveCardToColumn}
               />
             ))}
           </SortableContext>

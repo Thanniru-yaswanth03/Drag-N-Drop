@@ -3,8 +3,10 @@
 import { useState, type FormEvent } from "react";
 import { registerApi, enableGuestMode } from "@/lib/api";
 
+type LoginResult = boolean | { success: boolean; error?: string };
+
 type LoginFormProps = {
-  onLogin: (username: string, password: string) => Promise<boolean> | boolean;
+  onLogin: (username: string, password: string) => Promise<LoginResult> | LoginResult;
   onRegisterSuccess?: (username: string) => void;
   onDemoLogin?: () => void;
 };
@@ -63,9 +65,14 @@ export const LoginForm = ({ onLogin, onRegisterSuccess, onDemoLogin }: LoginForm
         return;
       }
 
-      const success = await onLogin(cleanUser, password);
-      if (!success) {
-        setError("Invalid username or password.");
+      const result = await onLogin(cleanUser, password);
+      const ok = typeof result === "boolean" ? result : result.success;
+      if (!ok) {
+        setError(
+          typeof result === "object" && result.error
+            ? result.error
+            : "Invalid username or password."
+        );
       }
     } catch {
       setError("An unexpected error occurred. Please try again.");
@@ -131,7 +138,7 @@ export const LoginForm = ({ onLogin, onRegisterSuccess, onDemoLogin }: LoginForm
                 className="rounded-2xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs font-semibold text-red-400 space-y-2"
               >
                 <p>{error}</p>
-                {error.includes("timed out") || error.includes("server") || error.includes("connect") ? (
+                {/(timed out|server|connect|network|sleeping|unavailable)/i.test(error) ? (
                   <button
                     type="button"
                     onClick={handleDemoClick}
@@ -153,6 +160,7 @@ export const LoginForm = ({ onLogin, onRegisterSuccess, onDemoLogin }: LoginForm
               <input
                 id="username"
                 type="text"
+                autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="user"
@@ -171,6 +179,7 @@ export const LoginForm = ({ onLogin, onRegisterSuccess, onDemoLogin }: LoginForm
               <input
                 id="password"
                 type="password"
+                autoComplete={isRegistering ? "new-password" : "current-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"

@@ -134,7 +134,11 @@ export const NotificationCenterModal = ({
                     <p className="mt-1 text-xs leading-relaxed text-[var(--gray-text)]">{n.message}</p>
                     {n.createdAt && (
                       <p className="mt-1.5 text-[10px] font-semibold text-[var(--gray-text)] opacity-75 font-mono">
-                        {new Date(n.createdAt).toLocaleString()}
+                        {(() => {
+                          const ts = n.createdAt;
+                          const date = new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(ts) ? ts : `${ts}Z`);
+                          return Number.isNaN(date.getTime()) ? ts : date.toLocaleString();
+                        })()}
                       </p>
                     )}
                   </div>

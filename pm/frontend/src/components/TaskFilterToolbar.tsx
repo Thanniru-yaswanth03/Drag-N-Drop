@@ -41,7 +41,7 @@ export const TaskFilterToolbar = ({
       {/* Top Row: Search Input & Sort & Reset Button */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Global Search Bar */}
-        <div className="flex flex-1 items-center gap-2.5 min-w-[240px] rounded-xl border border-[var(--stroke)] bg-[var(--surface-input)] px-3.5 py-2 shadow-2xs transition focus-within:border-[var(--accent-amber)]">
+        <div className="flex flex-1 items-center gap-2.5 min-w-0 w-full sm:min-w-[220px] rounded-xl border border-[var(--stroke)] bg-[var(--surface-input)] px-3.5 py-2 shadow-2xs transition focus-within:border-[var(--accent-amber)]">
           <span className="text-xs opacity-60">🔍</span>
           <input
             type="text"

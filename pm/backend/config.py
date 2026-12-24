@@ -34,7 +34,13 @@ else:
         "Set SECRET_KEY in your deployment environment or host dashboard."
     )
 
-CORS_ORIGINS = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "*").split(",") if origin.strip()]
+_raw_cors = os.getenv("CORS_ORIGINS", "").strip()
+if _raw_cors:
+    CORS_ORIGINS = [origin.strip() for origin in _raw_cors.split(",") if origin.strip()]
+elif ENVIRONMENT in ("development", "test", ""):
+    CORS_ORIGINS = ["*"]
+else:
+    CORS_ORIGINS = ["https://drag-n-drop-lilac.vercel.app"]
 RATE_LIMIT_LOGIN_MAX = int(os.getenv("RATE_LIMIT_LOGIN_MAX", "15"))
 RATE_LIMIT_LOGIN_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_LOGIN_WINDOW_SECONDS", "60"))
 
