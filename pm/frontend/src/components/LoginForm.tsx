@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Image from "next/image";
 import { registerApi, enableGuestMode } from "@/lib/api";
 
 type LoginResult = boolean | { success: boolean; error?: string };
@@ -90,6 +91,16 @@ export const LoginForm = ({ onLogin, onRegisterSuccess, onDemoLogin }: LoginForm
       <main className="relative w-full max-w-md">
         <div className="rounded-[36px] glass-floating p-8 shadow-[var(--shadow-floating)] backdrop-blur-3xl transition-all duration-300">
           <div className="text-center">
+            <div className="mx-auto mb-4 flex justify-center">
+              <Image
+                src="/logo.png"
+                alt="Drag N Drop logo"
+                width={64}
+                height={64}
+                priority
+                className="h-16 w-16 rounded-2xl shadow-lg"
+              />
+            </div>
             <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-[var(--stroke)] bg-[var(--surface-input)] px-4 py-1.5 text-[10px] font-bold uppercase tracking-[0.25em] text-[var(--navy-dark)] shadow-2xs font-mono">
               <span className="h-2 w-2 rounded-full bg-[var(--accent-amber)] animate-pulse" />
               Spatial Command Center • YASH 🐐

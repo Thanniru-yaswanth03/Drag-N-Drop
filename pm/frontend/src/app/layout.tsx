@@ -15,6 +15,10 @@ const bodyFont = Manrope({
 export const metadata: Metadata = {
   title: "Drag N Drop",
   description: "Organize, track, and automate your project workflow seamlessly.",
+  icons: {
+    icon: "/logo.png",
+    apple: "/logo.png",
+  },
 };
 
 export const viewport: Viewport = {

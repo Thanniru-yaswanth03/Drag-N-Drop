@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import Image from "next/image";
 import {
   DndContext,
   DragOverlay,
@@ -765,8 +766,16 @@ export const KanbanBoard = () => {
       <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4">
         <SpatialBackground />
         <div className="relative z-10 flex flex-col items-center gap-4 rounded-3xl glass-floating p-8 shadow-2xl backdrop-blur-3xl text-center max-w-sm border border-[var(--stroke)]">
-          <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--accent-amber)]/20 border border-[var(--accent-amber)]/40 shadow-lg">
-            <span className="h-6 w-6 rounded-full border-2 border-[var(--accent-amber)] border-t-transparent animate-spin" />
+          <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl shadow-lg">
+            <Image
+              src="/logo.png"
+              alt="Drag N Drop logo"
+              width={64}
+              height={64}
+              priority
+              className="h-14 w-14 rounded-2xl"
+            />
+            <span className="pointer-events-none absolute inset-0 rounded-2xl border-2 border-[var(--accent-amber)]/30 border-t-[var(--accent-amber)] animate-spin" />
           </div>
           <div>
             <h2 className="font-display text-lg font-bold text-[var(--navy-dark)]">
@@ -880,6 +889,13 @@ export const KanbanBoard = () => {
             {/* Left Header Section: Project, Badges, Title */}
             <div className="w-full lg:w-auto">
               <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+                <Image
+                  src="/logo.png"
+                  alt="Drag N Drop logo"
+                  width={32}
+                  height={32}
+                  className="h-8 w-8 rounded-lg lg:hidden shrink-0"
+                />
                 <ProjectSwitcher
                   projects={projects}
                   activeProjectId={activeProjectId}
@@ -902,7 +918,15 @@ export const KanbanBoard = () => {
                 )}
               </div>
 
-              <div className="mt-2.5 hidden lg:flex flex-wrap items-baseline gap-3">
+              <div className="mt-2.5 hidden lg:flex flex-wrap items-center gap-3">
+                <Image
+                  src="/logo.png"
+                  alt="Drag N Drop logo"
+                  width={44}
+                  height={44}
+                  priority
+                  className="h-11 w-11 rounded-xl shrink-0 shadow-md"
+                />
                 <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[var(--navy-dark)]">
                   Drag N Drop <span className="inline-block animate-float text-xl sm:text-3xl">✨</span>
                 </h1>

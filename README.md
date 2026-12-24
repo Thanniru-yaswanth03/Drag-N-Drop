@@ -1,4 +1,8 @@
-# 🗂️ Drag N Drop Kanban Board • YASH 🐐
+<p align="center">
+  <img src="./pm/frontend/public/logo.png" alt="Drag N Drop Logo" width="112" height="112" />
+</p>
+
+# Drag N Drop Kanban Board • YASH 🐐
 
 A modern, enterprise-grade Kanban project management application featuring dynamic drag-and-drop task workflow management, multi-project workspace isolation, RBAC role security, real-time WebSockets synchronization, and an embedded natural-language AI Assistant.
 
