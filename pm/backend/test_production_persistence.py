@@ -211,10 +211,15 @@ def test_database_url_resolution(monkeypatch):
     assert "secret_pass" not in diag["configuredUrl"]
     assert "***" in diag["configuredUrl"]
 
-    # 2. postgres:// legacy prefix standardized
-    monkeypatch.setenv("DATABASE_URL", "postgres://app_user:secret_pass@db.example.com:5432/pmdb")
+    # 2. postgres:// legacy prefix standardized and camelCase channelBinding normalized for psycopg
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgres://app_user:secret_pass@db.example.com:5432/pmdb?sslmode=require&channelBinding=require",
+    )
     url = config.get_database_url()
     assert url.startswith("postgresql://")
+    assert "channelBinding" not in url
+    assert "channel_binding=require" in url
 
     # 3. SQLite fallback when DATABASE_URL is unset
     monkeypatch.delenv("DATABASE_URL", raising=False)

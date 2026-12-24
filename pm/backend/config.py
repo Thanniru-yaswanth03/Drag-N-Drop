@@ -48,6 +48,37 @@ RATE_LIMIT_LOGIN_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_LOGIN_WINDOW_SECONDS
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 
+def normalize_database_url(raw_url: str) -> str:
+    """Normalize PostgreSQL URIs for libpq/psycopg compatibility (e.g. Neon).
+
+    - Converts legacy `postgres://` scheme to `postgresql://`.
+    - Renames camelCase `channelBinding` query parameter to libpq's `channel_binding`
+      (avoids `invalid URI query parameter: "channelBinding"` errors).
+    """
+    import urllib.parse
+
+    url = (raw_url or "").strip()
+    if not url:
+        return ""
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        parsed = urllib.parse.urlparse(url)
+        if parsed.query:
+            params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+            normalized = []
+            seen_keys = set()
+            for key, value in params:
+                new_key = "channel_binding" if key == "channelBinding" else key
+                if new_key in seen_keys and new_key == "channel_binding":
+                    continue
+                seen_keys.add(new_key)
+                normalized.append((new_key, value))
+            new_query = urllib.parse.urlencode(normalized)
+            url = urllib.parse.urlunparse(parsed._replace(query=new_query))
+    return url
+
+
 def get_database_url() -> str:
     """Authoritative database connection URL resolver.
     
@@ -59,10 +90,7 @@ def get_database_url() -> str:
     """
     raw_url = os.getenv("DATABASE_URL", "").strip()
     if raw_url:
-        # Standardize postgres:// to postgresql:// for compatibility with psycopg/SQLAlchemy
-        if raw_url.startswith("postgres://"):
-            return "postgresql://" + raw_url[len("postgres://"):]
-        return raw_url
+        return normalize_database_url(raw_url)
 
     env_path = os.getenv("DATABASE_PATH", "").strip()
     if env_path:

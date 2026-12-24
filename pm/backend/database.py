@@ -41,10 +41,7 @@ def get_pg_pool(database_url: str) -> Any:
             "psycopg is not installed. Install psycopg[binary] and psycopg-pool for PostgreSQL support."
         )
     if database_url not in _PG_POOLS:
-        # Standardize postgres:// to postgresql://
-        url = database_url
-        if url.startswith("postgres://"):
-            url = "postgresql://" + url[len("postgres://"):]
+        url = config.normalize_database_url(database_url)
         logger.info("Initializing PostgreSQL connection pool for %s", mask_database_url(url))
         _PG_POOLS[database_url] = ConnectionPool(
             conninfo=url,
@@ -274,9 +271,8 @@ class DBConnection:
 def get_db_connection(db_target: Optional[Union[str, Path]] = None) -> DBConnection:
     """Obtain an authoritative database connection for PostgreSQL or SQLite."""
     if is_postgres_target(db_target):
-        url = str(db_target).strip() if db_target is not None else config.get_database_url()
-        if url.startswith("postgres://"):
-            url = "postgresql://" + url[len("postgres://"):]
+        raw_url = str(db_target).strip() if db_target is not None else config.get_database_url()
+        url = config.normalize_database_url(raw_url)
 
         strict_production_pg = config.ENVIRONMENT == "production" and db_target is None
         pg_failure_reason: Optional[str] = None
